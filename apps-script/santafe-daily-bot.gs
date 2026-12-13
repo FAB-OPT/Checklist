@@ -109,18 +109,25 @@ function buildRoundReport(shift) {
     return;
   }
 
+  var roster = getBranchRoster();  // รายชื่อสาขาจาก Firestore (sync กับแอป) · fallback = ลิสต์ฝังในสคริปต์
+
+  /* ที่เก็บเช็คลิสต์รายวันมียามะจัง (60xx) ปนอยู่ด้วย และอาจมีสาขาที่ปิดไปแล้ว
+     นับเฉพาะสาขาในรายชื่อซานตาเฟ่ ไม่งั้นข้อไม่ผ่านของแบรนด์อื่นโผล่ และ "ส่งแล้ว x/y" เกินจริง */
+  var inRoster = {};
+  roster.forEach(function (b) { inRoster[String(b[0])] = true; });
+  docs = docs.filter(function (d) { return inRoster[String(d.branchCode)]; });
+
   var submitted = {};              // branchCode → doc
   docs.forEach(function (d) { if (d.branchCode) submitted[String(d.branchCode)] = d; });
-
-  var roster = getBranchRoster();  // รายชื่อสาขาจาก Firestore (sync กับแอป) · fallback = ลิสต์ฝังในสคริปต์
   var notSent = roster.filter(function (b) { return !submitted[b[0]]; });
 
-  var fails = [];                  // {code,name,items[],date}
+  var fails = [], failSeen = {};   // {code,name,items[],date,pass} · สาขาละครั้ง แม้ส่งซ้ำ
   docs.forEach(function (d) {
+    if (failSeen[String(d.branchCode)]) return;
     var f = (d.items || []).filter(function (it) { return it && it.status === 'fail'; });
     /* คะแนน = ข้อผ่าน ÷ (ผ่าน + ไม่ผ่าน) · N/A ไม่นับ */
     var pass = (d.items || []).filter(function (it) { return it && it.status === 'pass'; }).length;
-    if (f.length) fails.push({ code: d.branchCode, name: d.branchName, items: f, date: d.date, pass: pass });
+    if (f.length) { failSeen[String(d.branchCode)] = true; fails.push({ code: d.branchCode, name: d.branchName, items: f, date: d.date, pass: pass }); }
   });
 
   // ── ข้อความสรุปหลัก: รายชื่อสาขาที่ยังไม่ส่ง + ยอดรวม ──
@@ -146,7 +153,7 @@ function buildRoundReport(shift) {
              (it.note ? ' — ' + esc(it.note) : ''));
     });
   });
-  L.push('📊 ส่งแล้ว ' + docs.length + '/' + roster.length + ' สาขา');
+  L.push('📊 ส่งแล้ว ' + (roster.length - notSent.length) + '/' + roster.length + ' สาขา');
   var warn = _rosterWarn();
   if (warn) { L.push(''); L.push(warn); }
   sendLong(L.join('\n'));
