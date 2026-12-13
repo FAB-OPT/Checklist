@@ -6,7 +6,7 @@
  *   ②  reportOpen()/reportClose() — ตั้งเวลา 11:30 (เปิด) และ 22:00 (ปิด)
  *        อ่านผลตรวจวันนี้จาก Firestore แล้วสรุป:
  *          - รายชื่อสาขาที่ "ยังไม่ส่ง" รอบนั้น
- *          - สาขาที่ "มีข้อไม่ผ่าน" + จำนวนข้อ (พร้อมรายละเอียด)
+ *          - สาขาที่ "มีข้อไม่ผ่าน" + จำนวนข้อ (บรรทัดเดียวต่อสาขา ไม่แยกส่งรายละเอียด/รูป)
  *
  * ── ติดตั้ง (ทำครั้งเดียว) ─────────────────────────────────────────────
  * 1) Project Settings → Time zone = (GMT+07:00) Bangkok
@@ -123,7 +123,6 @@ function buildRoundReport(shift) {
 
   // ── ข้อความสรุปหลัก: รายชื่อสาขาที่ยังไม่ส่ง + ยอดรวม ──
   var head = shift === 'close' ? '🌙 <b>สรุปเช็คลิสต์รอบปิด (Close)</b>' : '🌅 <b>สรุปเช็คลิสต์รอบเปิด (Open)</b>';
-  var roundTxt = shift === 'close' ? 'รอบปิด' : 'รอบเปิด';
   var timeTxt = shift === 'close' ? '22:00' : '11:30';
   var L = [];
   L.push(head);
@@ -133,31 +132,14 @@ function buildRoundReport(shift) {
   if (notSent.length) notSent.forEach(function (b) { L.push('• ' + b[0] + ' ' + esc(b[1])); });
   else L.push('🎉 ส่งครบทุกสาขา');
   L.push('');
-  L.push('⚠️ <b>สาขาที่มีข้อไม่ผ่าน: ' + fails.length + ' สาขา</b>' + (fails.length ? ' (รายละเอียดแยกด้านล่าง 👇)' : ''));
+  /* สาขาที่มีข้อไม่ผ่าน: บรรทัดเดียวต่อสาขาในสรุปนี้ ไม่แยกส่งรายละเอียดและรูปรายสาขาแล้ว
+     (ผู้ใช้ขอเอาออก 13 ธ.ค. 2569 เพราะข้อความรายสาขาท่วมกลุ่ม · ดูรายละเอียดในแอปเช็คลิสต์) */
+  L.push('⚠️ <b>สาขาที่มีข้อไม่ผ่าน: ' + fails.length + ' สาขา</b>');
+  fails.forEach(function (fx) { L.push('• ' + fx.code + ' ' + esc(fx.name || '') + ' (' + fx.items.length + ' ข้อ)'); });
   L.push('📊 ส่งแล้ว ' + docs.length + '/' + roster.length + ' สาขา');
   var warn = _rosterWarn();
   if (warn) { L.push(''); L.push(warn); }
   sendLong(L.join('\n'));
-
-  // ── แยกส่งรายสาขาที่มีข้อไม่ผ่าน เป็นข้อความละสาขา พร้อมรูปหลักฐาน ──
-  fails.forEach(function (fx) {
-    var C = [];
-    C.push('🏢 <b>' + fx.code + ' ' + esc(fx.name || '') + '</b>');
-    C.push((shift === 'close' ? '🌙 ' : '🌅 ') + roundTxt + ' · 📅 ' + esc(fx.date || today));
-    C.push('❌ ไม่ผ่าน <b>' + fx.items.length + '</b> ข้อ');
-    C.push('━━━━━━━━━━━━━━');
-    var photos = [];
-    fx.items.forEach(function (it, i) {
-      C.push((i + 1) + ') [' + esc(it.section || '') + '] ข้อ ' + (it.num || '') + ': ' + esc(it.text || ''));
-      if (it.note) C.push('   ↳ ' + esc(it.note));
-      (it.photos || []).forEach(function (u) { if (typeof u === 'string' && /^https?:\/\//.test(u)) photos.push(u); });
-    });
-    photos = photos.filter(function (u, i, a) { return a.indexOf(u) === i; }).slice(0, 10);
-    var caption = C.join('\n');
-    if (photos.length) sendPhotos(photos, caption);
-    else sendLong(caption);
-    Utilities.sleep(1200); // เว้นจังหวะกัน Telegram limit เมื่อมีหลายสาขา
-  });
 }
 
 // ───────────────────────── Firestore REST (อ่านอย่างเดียว) ─────────────────────────
