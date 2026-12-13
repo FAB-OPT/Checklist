@@ -118,7 +118,9 @@ function buildRoundReport(shift) {
   var fails = [];                  // {code,name,items[],date}
   docs.forEach(function (d) {
     var f = (d.items || []).filter(function (it) { return it && it.status === 'fail'; });
-    if (f.length) fails.push({ code: d.branchCode, name: d.branchName, items: f, date: d.date });
+    /* คะแนน = ข้อผ่าน ÷ (ผ่าน + ไม่ผ่าน) · N/A ไม่นับ */
+    var pass = (d.items || []).filter(function (it) { return it && it.status === 'pass'; }).length;
+    if (f.length) fails.push({ code: d.branchCode, name: d.branchName, items: f, date: d.date, pass: pass });
   });
 
   // ── ข้อความสรุปหลัก: รายชื่อสาขาที่ยังไม่ส่ง + ยอดรวม ──
@@ -132,10 +134,18 @@ function buildRoundReport(shift) {
   if (notSent.length) notSent.forEach(function (b) { L.push('• ' + b[0] + ' ' + esc(b[1])); });
   else L.push('🎉 ส่งครบทุกสาขา');
   L.push('');
-  /* สาขาที่มีข้อไม่ผ่าน: บรรทัดเดียวต่อสาขาในสรุปนี้ ไม่แยกส่งรายละเอียดและรูปรายสาขาแล้ว
-     (ผู้ใช้ขอเอาออก 13 ธ.ค. 2569 เพราะข้อความรายสาขาท่วมกลุ่ม · ดูรายละเอียดในแอปเช็คลิสต์) */
+  /* สาขาที่มีข้อไม่ผ่าน: อยู่ในสรุปนี้ทั้งหมด (ชื่อสาขา · คะแนน · ข้อที่ตก) ไม่แยกส่งรายสาขาและรูปแล้ว
+     (ผู้ใช้ขอ 13 ธ.ค. 2569 เพราะข้อความรายสาขาท่วมกลุ่ม · รูปหลักฐานดูในแอปเช็คลิสต์) */
   L.push('⚠️ <b>สาขาที่มีข้อไม่ผ่าน: ' + fails.length + ' สาขา</b>');
-  fails.forEach(function (fx) { L.push('• ' + fx.code + ' ' + esc(fx.name || '') + ' (' + fx.items.length + ' ข้อ)'); });
+  fails.forEach(function (fx) {
+    var tot = fx.pass + fx.items.length;
+    L.push('• <b>' + fx.code + ' ' + esc(fx.name || '') + '</b> · ได้ ' + fx.pass + '/' + tot +
+           ' (' + Math.round(fx.pass / tot * 100) + '%)');
+    fx.items.forEach(function (it) {
+      L.push('   ✗ ' + (it.section ? '[' + esc(it.section) + '] ' : '') + 'ข้อ ' + (it.num || '') + ': ' + esc(it.text || '') +
+             (it.note ? ' — ' + esc(it.note) : ''));
+    });
+  });
   L.push('📊 ส่งแล้ว ' + docs.length + '/' + roster.length + ' สาขา');
   var warn = _rosterWarn();
   if (warn) { L.push(''); L.push(warn); }
