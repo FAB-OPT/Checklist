@@ -3,9 +3,8 @@
  *
  * ส่งเข้ากลุ่มแค่สรุปตามเวลา: reportOpen()/reportClose() ตั้งเวลา 11:30 (เปิด) และ 22:00 (ปิด)
  *   อ่านผลตรวจวันนี้ (Supabase ck_docs หรือ Firestore) แล้วส่ง 1 ข้อความ:
- *     - รายชื่อสาขาที่ "ยังไม่ส่ง" รอบนั้น
- *     - สาขาที่ "มีข้อไม่ผ่าน": คะแนน · ผู้ตรวจ · เวลาส่ง · ผจก.เขต · ตรวจช้า · ข้อที่ตก
- *     - ส่งแล้วกี่สาขา
+ *     - ส่งแล้วกี่สาขา + รายชื่อสาขาที่ "ยังไม่ส่ง" รอบนั้น
+ *     - สาขาที่ "มีข้อไม่ผ่าน": คะแนน · ตรวจช้า (ถ้ามี) · ข้อที่ตก
  *   doPost() ไม่ส่งอะไรแล้ว (การแจ้งทันทีถูกรวมเข้าสรุป)
  *
  * ── ติดตั้ง (ทำครั้งเดียว) ─────────────────────────────────────────────
@@ -63,7 +62,7 @@ var BRANCHES = [
 // ───────────────────────── ① (ปิดแล้ว) รับ POST ตอนสาขาส่ง ─────────────────────────
 /* เดิมแจ้งเข้ากลุ่มทันทีทุกครั้งที่สาขาส่งผลที่มีข้อไม่ผ่าน
    แอปเลิกเรียกแล้ว (commit 169e7af) และผู้ใช้ขอให้รวมทุกอย่างไว้ในสรุป 11:30 / 22:00 (13 ธ.ค. 2569)
-   ข้อมูลเดิมของข้อความนี้ (ผู้ตรวจ · เวลาส่ง · ผจก.เขต · ตรวจช้า) ย้ายไปอยู่ใต้ชื่อสาขาในสรุปแล้ว
+   ตรวจช้าย้ายไปอยู่ใต้ชื่อสาขาในสรุป (ผู้ตรวจ/เวลา/ผจก.เขต ไม่ใส่ เพราะผู้ใช้เห็นว่าซ้ำกับชื่อสาขา)
    ยังเก็บ doPost ไว้ตอบ ok เผื่อมีแอปเวอร์ชันเก่าค้างแคชเรียกมา จะได้ไม่ error แต่ไม่ส่งอะไรเข้ากลุ่ม */
 function doPost(e) {
   return ok();
@@ -104,7 +103,6 @@ function buildRoundReport(shift) {
     /* คะแนน = ข้อผ่าน ÷ (ผ่าน + ไม่ผ่าน) · N/A ไม่นับ */
     var pass = (d.items || []).filter(function (it) { return it && it.status === 'pass'; }).length;
     if (f.length) { failSeen[String(d.branchCode)] = true; fails.push({ code: d.branchCode, name: d.branchName, items: f, date: d.date, pass: pass,
-                     by: d.submittedByName || d.auditor || '', at: _sentTime(d), bzm: d.bzm || '',
                      late: !!d.late, lateReason: d.lateReason || '' }); }
   });
 
@@ -115,41 +113,32 @@ function buildRoundReport(shift) {
   L.push(head);
   L.push('📅 ' + today + '   ⏰ ' + timeTxt + ' น.');
   L.push('');
-  L.push('❌ <b>ยังไม่ส่ง (' + notSent.length + '/' + roster.length + ' สาขา)</b>');
-  if (notSent.length) notSent.forEach(function (b) { L.push('• ' + b[0] + ' ' + esc(b[1])); });
-  else L.push('🎉 ส่งครบทุกสาขา');
+  /* ยอดส่งกับยอดค้างอยู่บรรทัดเดียวกันบนสุด อ่านแวบเดียวรู้ภาพรวม (ผู้ใช้ขอ 13 ธ.ค. 2569) */
+  var sentTxt = '📊 ส่งแล้ว ' + (roster.length - notSent.length) + '/' + roster.length + ' สาขา   ';
+  if (notSent.length) {
+    L.push(sentTxt + '❌ <b>ยังไม่ส่ง (' + notSent.length + ' สาขา)</b>');
+    notSent.forEach(function (b) { L.push('• ' + b[0] + ' ' + esc(b[1])); });
+  } else L.push(sentTxt + '🎉 ส่งครบทุกสาขา');
   L.push('');
   /* สาขาที่มีข้อไม่ผ่าน: อยู่ในสรุปนี้ทั้งหมด (ชื่อสาขา · คะแนน · ข้อที่ตก) ไม่แยกส่งรายสาขาและรูปแล้ว
      (ผู้ใช้ขอ 13 ธ.ค. 2569 เพราะข้อความรายสาขาท่วมกลุ่ม · รูปหลักฐานดูในแอปเช็คลิสต์) */
   L.push('⚠️ <b>สาขาที่มีข้อไม่ผ่าน: ' + fails.length + ' สาขา</b>');
-  fails.forEach(function (fx) {
+  /* ไม่ใส่บรรทัดผู้ตรวจ/เวลา/ผจก.เขต — ผู้ตรวจคือบัญชีสาขาซึ่งซ้ำกับชื่อสาขา อ่านยาก
+     เว้นบรรทัดระหว่างสาขาให้แยกกันชัด · ตรวจช้าขึ้นเฉพาะใบที่ถูกตีธงไว้ */
+  fails.forEach(function (fx, i) {
     var tot = fx.pass + fx.items.length;
+    if (i) L.push('');
     L.push('• <b>' + fx.code + ' ' + esc(fx.name || '') + '</b> · ได้ ' + fx.pass + '/' + tot +
            ' (' + Math.round(fx.pass / tot * 100) + '%)');
-    var who = [];
-    if (fx.by) who.push('👤 ' + esc(fx.by));
-    if (fx.at) who.push('🕐 ' + esc(fx.at));
-    if (fx.bzm) who.push('👔 ' + esc(fx.bzm));
-    if (who.length) L.push('   ' + who.join(' · '));
-    if (fx.late) L.push('   ⏰ ตรวจช้า' + (fx.lateReason ? ': ' + esc(fx.lateReason) : ''));
+    if (fx.late) L.push('⏰ ตรวจช้า' + (fx.lateReason ? ': ' + esc(fx.lateReason) : ''));
     fx.items.forEach(function (it) {
-      L.push('   ✗ ' + (it.section ? '[' + esc(it.section) + '] ' : '') + 'ข้อ ' + (it.num || '') + ': ' + esc(it.text || '') +
+      L.push('✗ ' + (it.section ? '[' + esc(it.section) + '] ' : '') + 'ข้อ ' + (it.num || '') + ': ' + esc(it.text || '') +
              (it.note ? ' — ' + esc(it.note) : ''));
     });
   });
-  L.push('📊 ส่งแล้ว ' + (roster.length - notSent.length) + '/' + roster.length + ' สาขา');
   var warn = _rosterWarn();
   if (warn) { L.push(''); L.push(warn); }
   sendLong(L.join('\n'));
-}
-
-/* เวลาที่สาขากดส่ง (เวลาไทย) · ใบเก่าบางใบมีแต่ช่อง time */
-function _sentTime(d) {
-  if (d.submittedAt) {
-    var t = new Date(d.submittedAt);
-    if (!isNaN(t.getTime())) return Utilities.formatDate(t, TZ, 'HH:mm');
-  }
-  return d.time || '';
 }
 
 // ───────────────────────── Firestore REST (อ่านอย่างเดียว) ─────────────────────────
