@@ -1,12 +1,12 @@
 /**
  * Santa Fe Daily BOT — แจ้งเตือน Telegram สำหรับเช็คลิสต์รายวัน (เปิด/ปิดร้าน) ฝั่งซานตาเฟ่
  *
- * ทำ 2 อย่าง:
- *   ①  doPost()  — รับข้อมูลจากแอปทันทีที่สาขาส่งผลตรวจที่ "มีข้อไม่ผ่าน" → ส่งเข้ากลุ่ม
- *   ②  reportOpen()/reportClose() — ตั้งเวลา 11:30 (เปิด) และ 22:00 (ปิด)
- *        อ่านผลตรวจวันนี้จาก Firestore แล้วสรุป:
- *          - รายชื่อสาขาที่ "ยังไม่ส่ง" รอบนั้น
- *          - สาขาที่ "มีข้อไม่ผ่าน" + จำนวนข้อ (บรรทัดเดียวต่อสาขา ไม่แยกส่งรายละเอียด/รูป)
+ * ส่งเข้ากลุ่มแค่สรุปตามเวลา: reportOpen()/reportClose() ตั้งเวลา 11:30 (เปิด) และ 22:00 (ปิด)
+ *   อ่านผลตรวจวันนี้ (Supabase ck_docs หรือ Firestore) แล้วส่ง 1 ข้อความ:
+ *     - รายชื่อสาขาที่ "ยังไม่ส่ง" รอบนั้น
+ *     - สาขาที่ "มีข้อไม่ผ่าน": คะแนน · ผู้ตรวจ · เวลาส่ง · ผจก.เขต · ตรวจช้า · ข้อที่ตก
+ *     - ส่งแล้วกี่สาขา
+ *   doPost() ไม่ส่งอะไรแล้ว (การแจ้งทันทีถูกรวมเข้าสรุป)
  *
  * ── ติดตั้ง (ทำครั้งเดียว) ─────────────────────────────────────────────
  * 1) Project Settings → Time zone = (GMT+07:00) Bangkok
@@ -21,9 +21,7 @@
  *    ถ้าไม่ได้ตั้งสองค่านี้ บอทจะรายงานว่าทุกสาขาไม่ส่ง ทั้งที่ส่งครบ
  *    ซึ่งผิดในทางที่อันตรายกว่าเงียบไปเฉย ๆ — ตรวจได้ด้วย testReportOpen()
  *    (PROJECT_ID ตั้งค่าเริ่มต้นเป็น checklist-a89e2 แล้ว — แก้ด้านล่างถ้าเปลี่ยนโปรเจกต์)
- * 3) Deploy → New deployment → Web app
- *      Execute as = Me · Who has access = Anyone
- *      คัดลอก URL ที่ลงท้าย /exec ไปวางในตัวแปร SF_TG_NOTIFY_URL ใน index.html
+ * 3) (ไม่ต้อง deploy เป็น Web app แล้ว)
  * 4) รันฟังก์ชัน setupTriggers() หนึ่งครั้ง (กดอนุญาตสิทธิ์) → สร้างทริกเกอร์ 11:30 และ 22:00 ให้อัตโนมัติ
  * 5) ทดสอบ: รัน testReportOpen() / testReportClose() ดูว่าข้อความเข้ากลุ่มถูกต้อง
  * ─────────────────────────────────────────────────────────────────────
@@ -62,35 +60,13 @@ var BRANCHES = [
   ['5508','รพ.วชิระพยาบาล'],['5509','โลตัส นครอินทร์']
 ];
 
-// ───────────────────────── ① รับ POST ตอนสาขาส่ง (มีข้อไม่ผ่าน) ─────────────────────────
+// ───────────────────────── ① (ปิดแล้ว) รับ POST ตอนสาขาส่ง ─────────────────────────
+/* เดิมแจ้งเข้ากลุ่มทันทีทุกครั้งที่สาขาส่งผลที่มีข้อไม่ผ่าน
+   แอปเลิกเรียกแล้ว (commit 169e7af) และผู้ใช้ขอให้รวมทุกอย่างไว้ในสรุป 11:30 / 22:00 (13 ธ.ค. 2569)
+   ข้อมูลเดิมของข้อความนี้ (ผู้ตรวจ · เวลาส่ง · ผจก.เขต · ตรวจช้า) ย้ายไปอยู่ใต้ชื่อสาขาในสรุปแล้ว
+   ยังเก็บ doPost ไว้ตอบ ok เผื่อมีแอปเวอร์ชันเก่าค้างแคชเรียกมา จะได้ไม่ error แต่ไม่ส่งอะไรเข้ากลุ่ม */
 function doPost(e) {
-  try {
-    var r = JSON.parse(e.postData.contents);
-    var shiftTxt = r.shift === 'close' ? '🌙 รอบปิดร้าน (Close)' : '🌅 รอบเปิดร้าน (Open)';
-    var lines = [];
-    lines.push('🔴 <b>พบข้อไม่ผ่าน — Santa Fe</b>');
-    lines.push(shiftTxt);
-    lines.push('🏢 ' + esc(r.storeName || (r.branchCode + ' ' + (r.branchName || ''))));
-    if (r.submittedByName) lines.push('👤 ผู้ตรวจ: ' + esc(r.submittedByName));
-    if (r.bzm) lines.push('👔 ผจก.เขต: ' + esc(r.bzm));
-    lines.push('🕐 ' + esc(r.date || '') + (r.time ? ' ' + esc(r.time) + ' น.' : ''));
-    if (r.late) lines.push('⏰ <b>ตรวจช้า</b>' + (r.lateReason ? ': ' + esc(r.lateReason) : ''));
-    lines.push('❌ ไม่ผ่าน <b>' + (r.failCount || 0) + '</b> ข้อ  (ผ่าน ' + (r.passCount || 0) +
-               ' · N/A ' + (r.naCount || 0) + ' · ทั้งหมด ' + (r.totalCount || 0) + ')');
-    lines.push('━━━━━━━━━━━━━━');
-    (r.failed || []).forEach(function (f, i) {
-      lines.push((i + 1) + ') [' + esc(f.section || '') + '] ข้อ ' + (f.num || '') + ': ' + esc(f.text || ''));
-      if (f.note) lines.push('   ↳ เหตุผล: ' + esc(f.note));
-    });
-    var text = lines.join('\n');
-    var photos = (r.photos || []).filter(function (u) { return typeof u === 'string' && /^https?:\/\//.test(u); });
-    if (photos.length) sendPhotos(photos, text);
-    else sendMessage(text);
-    return ok();
-  } catch (err) {
-    sendMessage('⚠️ Santa Fe BOT doPost error: ' + err);
-    return ok();
-  }
+  return ok();
 }
 
 // ───────────────────────── ② สรุปตามรอบเวลา (11:30 / 22:00) ─────────────────────────
@@ -127,7 +103,9 @@ function buildRoundReport(shift) {
     var f = (d.items || []).filter(function (it) { return it && it.status === 'fail'; });
     /* คะแนน = ข้อผ่าน ÷ (ผ่าน + ไม่ผ่าน) · N/A ไม่นับ */
     var pass = (d.items || []).filter(function (it) { return it && it.status === 'pass'; }).length;
-    if (f.length) { failSeen[String(d.branchCode)] = true; fails.push({ code: d.branchCode, name: d.branchName, items: f, date: d.date, pass: pass }); }
+    if (f.length) { failSeen[String(d.branchCode)] = true; fails.push({ code: d.branchCode, name: d.branchName, items: f, date: d.date, pass: pass,
+                     by: d.submittedByName || d.auditor || '', at: _sentTime(d), bzm: d.bzm || '',
+                     late: !!d.late, lateReason: d.lateReason || '' }); }
   });
 
   // ── ข้อความสรุปหลัก: รายชื่อสาขาที่ยังไม่ส่ง + ยอดรวม ──
@@ -148,6 +126,12 @@ function buildRoundReport(shift) {
     var tot = fx.pass + fx.items.length;
     L.push('• <b>' + fx.code + ' ' + esc(fx.name || '') + '</b> · ได้ ' + fx.pass + '/' + tot +
            ' (' + Math.round(fx.pass / tot * 100) + '%)');
+    var who = [];
+    if (fx.by) who.push('👤 ' + esc(fx.by));
+    if (fx.at) who.push('🕐 ' + esc(fx.at));
+    if (fx.bzm) who.push('👔 ' + esc(fx.bzm));
+    if (who.length) L.push('   ' + who.join(' · '));
+    if (fx.late) L.push('   ⏰ ตรวจช้า' + (fx.lateReason ? ': ' + esc(fx.lateReason) : ''));
     fx.items.forEach(function (it) {
       L.push('   ✗ ' + (it.section ? '[' + esc(it.section) + '] ' : '') + 'ข้อ ' + (it.num || '') + ': ' + esc(it.text || '') +
              (it.note ? ' — ' + esc(it.note) : ''));
@@ -157,6 +141,15 @@ function buildRoundReport(shift) {
   var warn = _rosterWarn();
   if (warn) { L.push(''); L.push(warn); }
   sendLong(L.join('\n'));
+}
+
+/* เวลาที่สาขากดส่ง (เวลาไทย) · ใบเก่าบางใบมีแต่ช่อง time */
+function _sentTime(d) {
+  if (d.submittedAt) {
+    var t = new Date(d.submittedAt);
+    if (!isNaN(t.getTime())) return Utilities.formatDate(t, TZ, 'HH:mm');
+  }
+  return d.time || '';
 }
 
 // ───────────────────────── Firestore REST (อ่านอย่างเดียว) ─────────────────────────
