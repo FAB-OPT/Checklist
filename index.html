@@ -9662,7 +9662,7 @@ function applyBrandHeader() {
   const userLineEl = document.getElementById('app-user-line');
   if (userLineEl && currentUser) {
     const roleLabels = { branch: 'สาขา', bzm: 'BZM', admin: 'Admin', coo: 'COO', vp: 'VP' };
-    const roleLabel = roleLabels[currentUser.role] || currentUser.role;
+    const roleLabel = currentUser.position === 'board' ? 'BOARD' : (roleLabels[currentUser.role] || currentUser.role);
     if (currentUser.role === 'branch') {
       userLineEl.textContent = branchLabel(currentUser.branchCode, currentUser.branchName);
     } else {
@@ -9679,7 +9679,7 @@ function showWelcomeModal() {
   if (currentUser.role === 'branch') {
     sub.innerHTML = `<b>${escapeHtml(branchLabel(currentUser.branchCode, currentUser.branchName))}</b>`;
   } else {
-    const roleLabel = roleLabels[currentUser.role] || currentUser.role;
+    const roleLabel = currentUser.position === 'board' ? 'BOARD' : (roleLabels[currentUser.role] || currentUser.role);
     const baseName = currentUser.name || currentUser.nick || '-';
     const nick = (currentUser.nick && currentUser.nick !== baseName) ? ' (' + escapeHtml(currentUser.nick) + ')' : '';
     sub.innerHTML = `<b>${escapeHtml(baseName)}${nick}</b> ${escapeHtml(roleLabel)}`;
@@ -10674,6 +10674,7 @@ function _normalizeCkPerms(p) {
         roles: Array.isArray(src.roles) ? src.roles.slice() : a.roles.slice(),
         allow: Array.isArray(src.allow) ? src.allow.map(String) : [],
         deny:  Array.isArray(src.deny)  ? src.deny.map(String)  : [],
+        b: src.b ? 1 : 0,
       };
     });
     /* ค่าที่ไม่ใช่ "สิทธิ์ต่อปุ่ม" แต่มาในก้อนเดียวกัน — จำนวนวันที่ยังแก้ผลตรวจได้
@@ -10693,7 +10694,7 @@ function ckCan(actionId) {
   const code = String(currentUser.code || '');
   if (code && p.deny.indexOf(code) >= 0) return false;   // ห้ามรายคน ชนะเสมอ
   if (code && p.allow.indexOf(code) >= 0) return true;   // อนุญาตรายคน แม้ตำแหน่งไม่ผ่าน
-  return p.roles.indexOf(currentUser.role) >= 0;
+  return p.roles.indexOf(currentUser.position === 'board' && p.b ? 'board' : currentUser.role) >= 0;   // board: BOARD column once saved, else follows VP
 }
 /* ซ่อน/แสดงปุ่มตามสิทธิ์ — เรียกซ้ำได้ทุกครั้งที่เรนเดอร์ใหม่ */
 /* ใช้ class แทนการเซ็ต style.display ตรง ๆ
@@ -12136,7 +12137,25 @@ async function startDailyShift(shift) {
 
   // กู้คำตอบที่ค้างไว้ (draft) ของรอบเดียวกัน
   const _draft = _loadDailyDraft();
-  if (_draft && _draft.id === id && Array.isArray(_draft.items) && _draft.items.length === items.length) {
+  /* เดิมกู้ draft ทั้งก้อนเมื่อ "จำนวนข้อเท่ากัน" เท่านั้น — ถ้าชุดหัวข้อถูกแก้ (เปลี่ยนข้อความ/สลับข้อ แต่จำนวนเท่าเดิม)
+     ใบที่กู้มาจะเป็นหัวข้อเก่าพร้อมคำตอบเก่าที่ติ๊กไว้ แล้วหัวข้อใหม่ไม่ถูกติ๊กเลย
+     ตอนนี้เทียบด้วยข้อความหัวข้อ+หมวด: ตรงทุกข้อ → กู้ทั้งก้อน · ไม่ตรง → เอาเฉพาะคำตอบของข้อที่ยังอยู่มาใส่หัวข้อชุดใหม่ */
+  const _dkey = it => ((it && (it.orig || it.text)) || '') + '\u0001' + ((it && it.section) || '');
+  const _sameTopics = !!(_draft && _draft.id === id && Array.isArray(_draft.items) && _draft.items.length === items.length &&
+    items.every((it, i) => _dkey(it) === _dkey(_draft.items[i])));
+  if (_draft && _draft.id === id && Array.isArray(_draft.items) && !_sameTopics) {
+    const _pool = new Map();
+    _draft.items.forEach(d => { const k = _dkey(d); if (!_pool.has(k)) _pool.set(k, d); });
+    items.forEach(it => {
+      const d = _pool.get(_dkey(it));
+      if (!d) return;
+      if (d.status) it.status = d.status;
+      if (d.note) it.note = d.note;
+      if (Array.isArray(d.photos) && d.photos.length) it.photos = d.photos.slice();
+      if (Array.isArray(it.fills) && Array.isArray(d.fills)) it.fills = it.fills.map((v, i) => String(d.fills[i] || v || ''));
+    });
+  }
+  if (_sameTopics) {
     currentDaily = _draft;
     /* draft ถูกเก็บไว้ทั้งก้อน ถ้าเก็บตอนที่หัวข้อยังไม่มีช่องกรอก
        ใบที่กู้มาจะไม่มีโครงช่องกรอกติดมา แล้วช่องหายไปเฉย ๆ โดยไม่มีอะไรบอก
