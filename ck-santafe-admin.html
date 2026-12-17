@@ -8155,7 +8155,7 @@ async function doLogin() {
     document.getElementById('user-name').textContent = currentUser.nick || currentUser.name;
   }
   const labelMap = { 'branch': '', 'bzm': 'BZM', 'admin': 'Admin', 'coo': 'COO', 'vp': 'VP' };
-  const roleLabel = currentUser.role in labelMap ? labelMap[currentUser.role] : currentUser.role;
+  const roleLabel = currentUser.position === 'board' ? 'BOARD' : (currentUser.role in labelMap ? labelMap[currentUser.role] : currentUser.role);
   const roleEl = document.getElementById('user-role');
   roleEl.textContent = roleLabel;
   roleEl.style.display = roleLabel ? '' : 'none';
@@ -8322,7 +8322,7 @@ function renderBottomNav() {
   if (isBranch) {
     pillText = `${currentUser.branchCode} ${currentUser.branchName}`;
   } else {
-    const roleLabel = ({ 'bzm': 'BZM', 'admin': 'Admin', 'coo': 'COO', 'vp': 'VP' }[currentUser.role] || '');
+    const roleLabel = currentUser.position === 'board' ? 'BOARD' : ({ 'bzm': 'BZM', 'admin': 'Admin', 'coo': 'COO', 'vp': 'VP' }[currentUser.role] || '');
     const cleanName = String(currentUser.name || '').replace(/^(นางสาว|นาย|นาง|น\.ส\.|ดร\.)\s*/, '').trim();
     pillText = cleanName + (roleLabel ? ` (${roleLabel})` : '');
   }
