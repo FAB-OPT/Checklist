@@ -8209,7 +8209,7 @@ function applyBrandHeader() {
   const userLineEl = document.getElementById('app-user-line');
   if (userLineEl && currentUser) {
     const roleLabels = { branch: 'สาขา', bzm: 'BZM', admin: 'Admin', coo: 'COO', vp: 'VP' };
-    const roleLabel = roleLabels[currentUser.role] || currentUser.role;
+    const roleLabel = currentUser.position === 'board' ? 'BOARD' : (roleLabels[currentUser.role] || currentUser.role);
     if (currentUser.role === 'branch') {
       userLineEl.textContent = branchLabel(currentUser.branchCode, currentUser.branchName);
     } else {
@@ -8226,7 +8226,7 @@ function showWelcomeModal() {
   if (currentUser.role === 'branch') {
     sub.innerHTML = `<b>${escapeHtml(branchLabel(currentUser.branchCode, currentUser.branchName))}</b>`;
   } else {
-    const roleLabel = roleLabels[currentUser.role] || currentUser.role;
+    const roleLabel = currentUser.position === 'board' ? 'BOARD' : (roleLabels[currentUser.role] || currentUser.role);
     const baseName = currentUser.name || currentUser.nick || '-';
     const nick = (currentUser.nick && currentUser.nick !== baseName) ? ' (' + escapeHtml(currentUser.nick) + ')' : '';
     sub.innerHTML = `<b>${escapeHtml(baseName)}${nick}</b> ${escapeHtml(roleLabel)}`;
@@ -8910,6 +8910,7 @@ function _normalizeCkPerms(p) {
       if (!src) return;
       out[a.id] = {
         roles: Array.isArray(src.roles) ? src.roles.slice() : a.roles.slice(),
+        b: src.b ? 1 : 0,
         allow: Array.isArray(src.allow) ? src.allow.map(String) : [],
         deny:  Array.isArray(src.deny)  ? src.deny.map(String)  : [],
       };
@@ -8927,7 +8928,7 @@ function ckCan(actionId) {
   const code = String(currentUser.code || '');
   if (code && p.deny.indexOf(code) >= 0) return false;   // ห้ามรายคน ชนะเสมอ
   if (code && p.allow.indexOf(code) >= 0) return true;   // อนุญาตรายคน แม้ตำแหน่งไม่ผ่าน
-  return p.roles.indexOf(currentUser.role) >= 0;
+  return p.roles.indexOf(currentUser.position === 'board' && p.b ? 'board' : currentUser.role) >= 0;   // board: BOARD column once saved, else follows VP
 }
 /* ซ่อน/แสดงปุ่มตามสิทธิ์ — เรียกซ้ำได้ทุกครั้งที่เรนเดอร์ใหม่ */
 /* ใช้ class แทนการเซ็ต style.display ตรง ๆ
