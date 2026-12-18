@@ -11732,6 +11732,16 @@ function renderDailyList() {
   const _shiftOrder = d => (d.shift === 'close' ? 1 : 0);
   Object.values(byDate).forEach(arr => arr.sort((a, b) =>
     (_shiftOrder(a) - _shiftOrder(b)) || _sentTime(a).localeCompare(_sentTime(b))));
+  /* เลือกวันจากปฏิทินตอนดูหลายสาขา — บอกด้วยว่าสาขาไหนยังไม่ส่ง ไม่ใช่แค่ใครส่งแล้ว
+     เทียบกับทะเบียนสาขาที่บัญชีนี้ดูแล (กรองตามช่องค้นหาด้วย) · ทำเฉพาะตอนเลือกวันเดียว
+     ไม่งั้นแอดมินดู 7 วัน × 74 สาขาจะได้แถว "ยังไม่ส่ง" อีกหลายร้อยแถว
+     วันที่ไม่มีใครส่งเลยก็ยังขึ้นวันนั้นพร้อมรายชื่อที่ขาด แทนที่จะบอกว่า "ยังไม่มีประวัติ" */
+  const _isBranchAcct = currentUser.role === 'branch';
+  const _missRoster = (!_isBranchAcct && dateFilter && dateFilter <= todayDateStr())
+    ? _visibleBranchRoster().filter(b => !search || branchLabel(b.code, b.name).toLowerCase().includes(search))
+    : null;
+  const _manyMiss = !!(_missRoster && _missRoster.length > 1);
+  if (_manyMiss && !byDate[dateFilter]) byDate[dateFilter] = [];
   const dates = Object.keys(byDate).sort((a, b) => b.localeCompare(a));
 
   const container = document.getElementById('daily-list');
@@ -11743,7 +11753,7 @@ function renderDailyList() {
 
   const isBranch = currentUser.role === 'branch';
   /* กรองจนเหลือสาขาเดียวก็นับรอบที่ขาดได้เหมือนบัญชีสาขา */
-  const _oneBranchView = new Set(list.map(d => String(d.branchCode || ''))).size === 1;
+  const _oneBranchView = !_manyMiss && new Set(list.map(d => String(d.branchCode || ''))).size === 1;
   const _bigList = list.length > 40;
   container.innerHTML = dates.map((date, di) => {
     const dayItems = byDate[date];
@@ -11751,7 +11761,18 @@ function renderDailyList() {
        ของเดิมเป็นแถวติดกันห้าสิบกว่าแถวที่หน้าตาเหมือนกันหมด ไล่สายตาแล้วหลงว่าอยู่ตรงไหน
        พอมีหัวบล็อกแล้วก็ไม่ต้องมีไอคอนรอบซ้ำทุกแถวอีก ชื่อสาขาได้ความกว้างคืนไปเต็ม ๆ
        วันละไม่กี่รอบ (บัญชีสาขา) ไม่ต้องแบ่ง หัวบล็อกจะเยอะกว่าของจริง */
-    const byShift = dayItems.length > 4;
+    /* สาขาที่ยังไม่ส่งแยกตามรอบ (เฉพาะตอนเลือกวันและดูหลายสาขา) */
+    const missBy = { open: [], close: [] };
+    if (_manyMiss) {
+      ['open', 'close'].forEach(function (sh) {
+        if (shiftFilter && shiftFilter !== sh) return;
+        const got = {};
+        dayItems.forEach(function (x) { if ((x.shift === 'close' ? 'close' : 'open') === sh) got[String(x.branchCode || '')] = 1; });
+        missBy[sh] = _missRoster.filter(b => !got[String(b.code)]);
+      });
+    }
+    const missTotal = missBy.open.length + missBy.close.length;
+    const byShift = dayItems.length > 4 || _manyMiss;
     const rowOf = d => {
       const totalItems = (d.items || []).length;
       const passItems = (d.items || []).filter(i => i.status === 'pass').length;
@@ -11814,12 +11835,18 @@ function renderDailyList() {
     if (byShift) {
       cards = ['open', 'close'].map(function (sh) {
         const part = dayItems.filter(function (x) { return (x.shift === 'close' ? 'close' : 'open') === sh; });
-        if (!part.length) return '';
+        const miss = missBy[sh];
+        if (!part.length && !miss.length) return '';
+        const missRows = miss.map(function (b) {
+          return '<div class="ck-row r-miss"><div class="ck-row-top">' +
+            '<span class="ck-row-nm">' + escapeHtml(branchShort(b.code, b.name)) + '</span>' +
+            '<span class="ck-chip bad">ยังไม่ส่ง</span></div></div>';
+        }).join('');
         return '<div class="dh-sh"><span class="material-symbols-rounded">'
           + (sh === 'open' ? 'wb_sunny' : 'bedtime') + '</span>'
           + (sh === 'open' ? 'เปิดร้าน' : 'ปิดร้าน')
-          + '<em>' + part.length + ' รอบ</em></div>'
-          + '<div class="dh-rows">' + part.map(rowOf).join('') + '</div>';
+          + '<em>' + part.length + ' รอบ' + (miss.length ? ' · <b class="dh-miss">ไม่ส่ง ' + miss.length + '</b>' : '') + '</em></div>'
+          + '<div class="dh-rows">' + part.map(rowOf).join('') + missRows + '</div>';
       }).join('');
     } else {
       cards = '<div class="dh-rows">' + dayItems.map(rowOf).join('') + '</div>';
@@ -11856,6 +11883,7 @@ function renderDailyList() {
     const sumBits = [];
     if (!roundTxt) sumBits.push(dayItems.length + ' รอบ');
     if (!isBranch && !roundTxt) sumBits.push(Object.keys(dayBr).length + ' สาขา');
+    if (missTotal) sumBits.push('<b class="bad">ไม่ส่ง ' + missTotal + '</b>');
     if (dayLate) sumBits.push('<b class="late">เกินเวลา ' + dayLate + '</b>');
     if (dayFail) sumBits.push('<b class="bad">ตก ' + dayFail + ' ข้อ</b>');
     const daySum = sumBits.length ? '<span class="dh-sum">' + sumBits.join(' · ') + '</span>' : '';
@@ -16987,6 +17015,7 @@ const SFRep = {
 /* รอบที่ยังไม่ส่ง — เป็นบรรทัดปกติ ให้ป้ายแดงเล็ก ๆ เป็นตัวบอก
    ถมพื้นแดงทั้งแถบทำให้วันที่ขาดรอบเดียวดูหนักกว่าวันที่ไม่ส่งเลยทั้งวัน */
 .ck-row.r-miss { background:none; cursor:default; }
+.dh-sh em .dh-miss { color:var(--danger); font-weight:700; }
 .ck-row.r-miss .ck-row-nm { color:var(--text-tertiary); }
 
 /* แถวรอบในประวัติ — บรรทัดเดียว ไอคอน + ชื่อรอบ/เวลา + คะแนน */
